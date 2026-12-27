@@ -1,0 +1,493 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { Link2, Play, RefreshCw, Search } from 'lucide-react';
+import { motion } from 'motion/react';
+import { apiFetch } from '@/lib/api-client';
+import { formatDateTimeWib } from '@/lib/format';
+import type { JobDoc, VideoDoc } from '@/lib/types';
+import type { AuthStatus } from './AuthGate';
+import AppShell from './AppShell';
+import VideoCard from './VideoCard';
+
+interface InboxViewProps {
+  authStatus: AuthStatus;
+  onRefreshAuth: () => Promise<void>;
+}
+
+interface NicheOption {
+  key: string;
+  name: string;
+}
+
+export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps) {
+  const [videos, setVideos] = useState<VideoDoc[]>([]);
+  const [niches, setNiches] = useState<NicheOption[]>([]);
+  const [jobs, setJobs] = useState<JobDoc[]>([]);
+  const [loading, setLoading] = useState(authStatus.dbConfigured);
+  const [error, setError] = useState<string | null>(null);
+
+  const [nicheFilter, setNicheFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'alerted' | 'tracking' | 'rejected'>('all');
+  const [dateRange, setDateRange] = useState<'all' | '24h' | '7d' | '30d'>('all');
+  const [sortBy, setSortBy] = useState<'newest' | 'rising'>('newest');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const [pasteUrl, setPasteUrl] = useState('');
+  const [pasteNote, setPasteNote] = useState('');
+  const [pasteNiche, setPasteNiche] = useState('');
+  const [submittingJob, setSubmittingJob] = useState(false);
+  const [jobMessage, setJobMessage] = useState<string | null>(null);
+  const [jobError, setJobError] = useState<string | null>(null);
+  const [showJobs, setShowJobs] = useState(false);
+
+  const fetchVideos = useCallback(async () => {
+    if (!authStatus.dbConfigured) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams();
+      if (nicheFilter !== 'all') params.set('niche', nicheFilter);
+      if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (dateRange !== 'all') params.set('dateRange', dateRange);
+      params.set('sort', sortBy);
+      if (searchQuery.trim()) params.set('q', searchQuery.trim());
+
+      const [vidData, jobData] = await Promise.all([
+        apiFetch<{ videos: VideoDoc[]; niches: NicheOption[] }>(`/api/videos?${params.toString()}`),
+        apiFetch<{ jobs: JobDoc[] }>('/api/jobs'),
+      ]);
+      setVideos(vidData.videos);
+      setNiches(vidData.niches);
+      setJobs(jobData.jobs);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load inbox.');
+    } finally {
+      setLoading(false);
+    }
+  }, [authStatus.dbConfigured, nicheFilter, statusFilter, dateRange, sortBy, searchQuery]);
+
+  useEffect(() => {
+    if (!authStatus.dbConfigured) return;
+    let active = true;
+    const params = new URLSearchParams();
+    if (nicheFilter !== 'all') params.set('niche', nicheFilter);
+    if (statusFilter !== 'all') params.set('status', statusFilter);
+    if (dateRange !== 'all') params.set('dateRange', dateRange);
+    params.set('sort', sortBy);
+    if (searchQuery.trim()) params.set('q', searchQuery.trim());
+
+    Promise.all([
+      apiFetch<{ videos: VideoDoc[]; niches: NicheOption[] }>(`/api/videos?${params.toString()}`),
+      apiFetch<{ jobs: JobDoc[] }>('/api/jobs'),
+    ])
+      .then(([vidData, jobData]) => {
+        if (!active) return;
+        setVideos(vidData.videos);
+        setNiches(vidData.niches);
+        setJobs(jobData.jobs);
+        setError(null);
+      })
+      .catch((err) => {
+        if (active) {
+          setError(err instanceof Error ? err.message : 'Failed to load inbox.');
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authStatus.dbConfigured, nicheFilter, statusFilter, dateRange, sortBy, searchQuery]);
+
+  const handleVideoUpdated = (videoId: string, patch: Partial<VideoDoc>) => {
+    setVideos((prev) =>
+      prev.map((v) => (v.video_id === videoId ? { ...v, ...patch } : v))
+    );
+  };
+
+  const handlePasteSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setJobError(null);
+    setJobMessage(null);
+    setSubmittingJob(true);
+    try {
+      const res = await apiFetch<{ job: JobDoc }>('/api/jobs', {
+        method: 'POST',
+        body: JSON.stringify({
+          type: 'ingest_url',
+          url: pasteUrl,
+          niche: pasteNiche || (nicheFilter !== 'all' ? nicheFilter : null),
+          note: pasteNote,
+        }),
+      });
+      setJobs((prev) => [res.job, ...prev]);
+      setPasteUrl('');
+      setPasteNote('');
+      setShowJobs(true);
+      setJobMessage(
+        'Link queued (status: pending). The Python engine will enrich it on the next daily scheduled Kaggle run.'
+      );
+    } catch (err) {
+      setJobError(err instanceof Error ? err.message : 'Failed to queue link.');
+    } finally {
+      setSubmittingJob(false);
+    }
+  };
+
+  const handleQueueRun = async () => {
+    setJobError(null);
+    setJobMessage(null);
+    setSubmittingJob(true);
+    try {
+      const res = await apiFetch<{ job: JobDoc }>('/api/jobs', {
+        method: 'POST',
+        body: JSON.stringify({
+          type: 'run_cycle',
+          niche: nicheFilter !== 'all' ? nicheFilter : null,
+        }),
+      });
+      setJobs((prev) => [res.job, ...prev]);
+      setShowJobs(true);
+      setJobMessage(
+        'Search cycle queued (status: pending). Runs on the next scheduled Kaggle execution unless an on-demand trigger is enabled.'
+      );
+    } catch (err) {
+      setJobError(err instanceof Error ? err.message : 'Failed to queue search run.');
+    } finally {
+      setSubmittingJob(false);
+    }
+  };
+
+  return (
+    <AppShell
+      title="Inbox"
+      description="Review discovered uploads, inspect why each video surfaced, and record single-vote feedback shared with Telegram."
+      authStatus={authStatus}
+      onSignedOut={onRefreshAuth}
+      headerAction={
+        <button
+          type="button"
+          disabled={submittingJob || !authStatus.dbConfigured}
+          onClick={handleQueueRun}
+          className="inline-flex items-center gap-2 rounded-md bg-slate-900 dark:bg-slate-100 px-4 py-2 text-xs font-medium text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 disabled:opacity-50 transition-colors whitespace-nowrap min-h-[40px]"
+        >
+          <Play className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Queue search run</span>
+        </button>
+      }
+    >
+      {/* Paste-a-Link Enrichment Form */}
+      <section
+        aria-label="Paste a video link"
+        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Queue a video from your own feed
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Writes an <code className="font-mono">ingest_url</code> job with status{' '}
+              <code className="font-mono">pending</code> for the next daily Kaggle run.
+            </p>
+          </div>
+          {jobs.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowJobs((s) => !s)}
+              className="text-xs font-medium text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 underline underline-offset-2 whitespace-nowrap py-1"
+            >
+              {showJobs ? 'Hide queued jobs' : `View queued jobs (${jobs.length})`}
+            </button>
+          )}
+        </div>
+
+        <form onSubmit={handlePasteSubmit} className="grid grid-cols-1 md:grid-cols-[1fr_180px_1fr_auto] gap-2.5">
+          <div className="relative">
+            <Link2
+              className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="text"
+              required
+              value={pasteUrl}
+              onChange={(e) => setPasteUrl(e.target.value)}
+              placeholder="Paste YouTube URL or 11-char video ID"
+              aria-label="YouTube video URL or ID"
+              className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 pl-9 pr-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none min-h-[42px]"
+            />
+          </div>
+
+          <select
+            value={pasteNiche}
+            onChange={(e) => setPasteNiche(e.target.value)}
+            aria-label="Target niche"
+            className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none min-h-[42px]"
+          >
+            <option value="">Auto / current niche</option>
+            {niches.map((n) => (
+              <option key={n.key} value={n.key}>
+                {n.name}
+              </option>
+            ))}
+          </select>
+
+          <input
+            type="text"
+            value={pasteNote}
+            onChange={(e) => setPasteNote(e.target.value)}
+            placeholder="Optional note (why this caught your eye)"
+            aria-label="Note"
+            className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none min-h-[42px]"
+          />
+
+          <button
+            type="submit"
+            disabled={submittingJob || !authStatus.dbConfigured}
+            className="rounded-md border border-slate-900 dark:border-slate-200 bg-white dark:bg-slate-900 px-4 py-2 text-sm font-medium text-slate-900 dark:text-slate-100 hover:bg-slate-900 dark:hover:bg-slate-100 hover:text-white dark:hover:text-slate-900 disabled:opacity-50 transition-colors whitespace-nowrap min-h-[42px]"
+          >
+            {submittingJob ? 'Queuing...' : 'Queue link'}
+          </button>
+        </form>
+
+        {jobMessage && (
+          <p className="mt-3 text-xs font-medium text-emerald-800 dark:text-emerald-400">
+            {jobMessage}
+          </p>
+        )}
+        {jobError && (
+          <p role="alert" className="mt-3 text-xs font-medium text-red-700 dark:text-red-400">
+            {jobError}
+          </p>
+        )}
+
+        {showJobs && jobs.length > 0 && (
+          <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800">
+            <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+              Recent queued jobs
+            </h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                    <th className="py-1.5 pr-4 font-medium">Type</th>
+                    <th className="py-1.5 pr-4 font-medium">Target</th>
+                    <th className="py-1.5 pr-4 font-medium">Status</th>
+                    <th className="py-1.5 font-medium text-right">Queued at</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
+                  {jobs.slice(0, 6).map((job) => (
+                    <tr key={job._id || job.created_at}>
+                      <td className="py-2 pr-4 font-mono text-slate-800 dark:text-slate-200">
+                        {job.type}
+                      </td>
+                      <td className="py-2 pr-4 text-slate-700 dark:text-slate-300 truncate max-w-xs">
+                        {typeof job.payload?.url === 'string'
+                          ? job.payload.url
+                          : typeof job.payload?.niche === 'string'
+                            ? `Niche: ${job.payload.niche}`
+                            : 'All active niches'}
+                      </td>
+                      <td className="py-2 pr-4 font-medium">
+                        <span
+                          className={
+                            job.status === 'done'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : job.status === 'failed'
+                                ? 'text-red-700 dark:text-red-400'
+                                : 'text-amber-700 dark:text-amber-400'
+                          }
+                        >
+                          {job.status}
+                        </span>
+                      </td>
+                      <td className="py-2 text-right font-mono text-slate-500 dark:text-slate-400">
+                        {formatDateTimeWib(job.created_at)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Filter & Sort Toolbar */}
+      <section aria-label="Filter videos" className="mt-6 flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search
+              className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search title, channel, keyword, or topic..."
+              aria-label="Search videos"
+              className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-9 pr-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none min-h-[40px]"
+            />
+          </div>
+
+          <select
+            value={nicheFilter}
+            onChange={(e) => setNicheFilter(e.target.value)}
+            aria-label="Filter by niche"
+            className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none min-h-[40px]"
+          >
+            <option value="all">All niches</option>
+            {niches.map((n) => (
+              <option key={n.key} value={n.key}>
+                {n.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={dateRange}
+            onChange={(e) =>
+              setDateRange(e.target.value as 'all' | '24h' | '7d' | '30d')
+            }
+            aria-label="Filter by date"
+            className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none min-h-[40px]"
+          >
+            <option value="all">Any date</option>
+            <option value="24h">Last 24 hours</option>
+            <option value="7d">Last 7 days</option>
+            <option value="30d">Last 30 days</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={fetchVideos}
+            aria-label="Refresh inbox"
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[40px] whitespace-nowrap"
+          >
+            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Refresh</span>
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Status segmented filter */}
+          <div
+            role="group"
+            aria-label="Filter by status"
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 p-1"
+          >
+            {(
+              [
+                ['all', 'All'],
+                ['alerted', 'Alerted'],
+                ['tracking', 'Tracking'],
+                ['rejected', 'Rejected'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setStatusFilter(key)}
+                aria-pressed={statusFilter === key}
+                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                  statusFilter === key
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {/* Sort segmented filter */}
+          <div
+            role="group"
+            aria-label="Sort videos"
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 p-1"
+          >
+            {(
+              [
+                ['newest', 'Newest'],
+                ['rising', 'Fastest rising'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setSortBy(key)}
+                aria-pressed={sortBy === key}
+                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                  sortBy === key
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Video List */}
+      <section aria-label="Discovered videos" className="mt-5 space-y-3">
+        {loading ? (
+          <div className="space-y-3">
+            {[1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 flex flex-col sm:flex-row gap-5 animate-pulse"
+              >
+                <div className="aspect-video w-full sm:w-56 bg-slate-200 dark:bg-slate-800 rounded-md shrink-0" />
+                <div className="flex-1 space-y-3 py-1">
+                  <div className="h-3 bg-slate-200 dark:bg-slate-800 rounded w-1/3" />
+                  <div className="h-5 bg-slate-200 dark:bg-slate-800 rounded w-3/4" />
+                  <div className="h-3 bg-slate-200 dark:bg-slate-800 rounded w-1/2" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : error ? (
+          <div className="bg-white dark:bg-slate-900 border border-red-200 dark:border-red-900 rounded-lg p-6 text-sm text-red-700 dark:text-red-400">
+            <p className="font-medium">Unable to load videos</p>
+            <p className="mt-1">{error}</p>
+          </div>
+        ) : videos.length === 0 ? (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-8 text-center">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              No videos match these filters
+            </h2>
+            <p className="mt-1 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+              Adjust the niche, status, or date filters above, or queue a YouTube link to inspect on the next engine run.
+            </p>
+          </div>
+        ) : (
+          <motion.div
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+            className="space-y-3"
+          >
+            {videos.map((video) => (
+              <VideoCard
+                key={video.video_id}
+                video={video}
+                onUpdated={handleVideoUpdated}
+              />
+            ))}
+          </motion.div>
+        )}
+      </section>
+    </AppShell>
+  );
+}

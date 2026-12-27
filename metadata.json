@@ -1,0 +1,6 @@
+{
+  "name": "YouTube Radar",
+  "description": "Private control plane for browsing discovered YouTube videos, managing niches and keywords, tracking ideas, and calibrating discovery thresholds.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
