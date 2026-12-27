@@ -26,7 +26,8 @@ export default function ThemeToggle({ compact = false }: ThemeToggleProps) {
         type="button"
         onClick={toggleTheme}
         aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-        className="inline-flex items-center justify-center w-11 h-11 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+        title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+        className="inline-flex items-center justify-center w-10 h-10 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
       >
         {isDark ? (
           <Sun className="w-4 h-4" aria-hidden="true" />

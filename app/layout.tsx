@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { Plus_Jakarta_Sans, DM_Sans, JetBrains_Mono } from 'next/font/google';
+import { AuthProvider } from '@/components/AuthContext';
 import ThemeSync from '@/components/ThemeSync';
 import './globals.css';
 
@@ -25,20 +26,20 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'YouTube Radar',
+  title: 'Niche Radar',
   description:
-    'Private control plane for browsing discovered YouTube videos, managing niches and keywords, tracking ideas, and calibrating discovery thresholds.',
+    'Private control plane for browsing discovered uploads, managing niches and keywords, tracking ideas, and calibrating discovery thresholds.',
   openGraph: {
-    title: 'YouTube Radar',
+    title: 'Niche Radar',
     description:
-      'Private control plane for browsing discovered YouTube videos, managing niches and keywords, tracking ideas, and calibrating discovery thresholds.',
+      'Private control plane for browsing discovered uploads, managing niches and keywords, tracking ideas, and calibrating discovery thresholds.',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'YouTube Radar',
+    title: 'Niche Radar',
     description:
-      'Private control plane for browsing discovered YouTube videos, managing niches and keywords, tracking ideas, and calibrating discovery thresholds.',
+      'Private control plane for browsing discovered uploads, managing niches and keywords, tracking ideas, and calibrating discovery thresholds.',
   },
 };
 
@@ -54,7 +55,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         suppressHydrationWarning
       >
         <ThemeSync />
-        {children}
+        <AuthProvider>{children}</AuthProvider>
       </body>
     </html>
   );

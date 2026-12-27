@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
@@ -10,6 +10,8 @@ import {
   Inbox,
   LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Radar,
   Settings,
   Sliders,
@@ -39,6 +41,37 @@ const NAV_ITEMS = [
   { href: '/settings', label: 'Settings', icon: Settings },
 ];
 
+const SIDEBAR_STORAGE_KEY = 'nr_sidebar_open';
+const sidebarListeners = new Set<() => void>();
+
+function subscribeSidebar(listener: () => void) {
+  sidebarListeners.add(listener);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === SIDEBAR_STORAGE_KEY) listener();
+  };
+  window.addEventListener('storage', onStorage);
+  return () => {
+    sidebarListeners.delete(listener);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+function getSidebarSnapshot(): boolean {
+  if (typeof window === 'undefined') return true;
+  return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) !== 'false';
+}
+
+function getSidebarServerSnapshot(): boolean {
+  return true;
+}
+
+function setSidebarOpenStorage(open: boolean) {
+  window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(open));
+  for (const listener of sidebarListeners) {
+    listener();
+  }
+}
+
 export default function AppShell({
   title,
   description,
@@ -50,6 +83,12 @@ export default function AppShell({
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+
+  const sidebarOpen = useSyncExternalStore(
+    subscribeSidebar,
+    getSidebarSnapshot,
+    getSidebarServerSnapshot
+  );
 
   const handleSignOut = async () => {
     setSigningOut(true);
@@ -63,19 +102,50 @@ export default function AppShell({
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col lg:flex-row">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-60 lg:shrink-0 lg:flex-col lg:border-r lg:border-slate-200 dark:lg:border-slate-800 lg:bg-white dark:lg:bg-slate-900 lg:sticky lg:top-0 lg:h-screen">
-        <div className="h-14 px-5 flex items-center border-b border-slate-200 dark:border-slate-800">
-          <Link
-            href="/"
-            className="inline-flex items-center gap-2.5 text-base font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0"
+      {/* Desktop Sidebar (Expanded / Collapsed Icon Rail) */}
+      <aside
+        aria-label="Sidebar"
+        className={`hidden lg:flex lg:shrink-0 lg:flex-col lg:border-r lg:border-slate-200 dark:lg:border-slate-800 lg:bg-white dark:lg:bg-slate-900 lg:sticky lg:top-0 lg:h-screen transition-[width] duration-200 ${
+          sidebarOpen ? 'lg:w-60' : 'lg:w-16'
+        }`}
+      >
+        <div
+          className={`h-14 flex items-center border-b border-slate-200 dark:border-slate-800 ${
+            sidebarOpen ? 'px-4 justify-between gap-2' : 'px-2 justify-center'
+          }`}
+        >
+          {sidebarOpen && (
+            <Link
+              href="/"
+              className="inline-flex items-center gap-2.5 text-base font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0"
+            >
+              <Radar className="w-5 h-5 text-red-600 dark:text-red-500" aria-hidden="true" />
+              <span>Niche Radar</span>
+            </Link>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setSidebarOpenStorage(!sidebarOpen)}
+            aria-expanded={sidebarOpen}
+            aria-label={sidebarOpen ? 'Collapse navigation' : 'Expand navigation'}
+            title={sidebarOpen ? 'Collapse navigation' : 'Expand navigation'}
+            className="inline-flex items-center justify-center w-9 h-9 rounded-md text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors shrink-0"
           >
-            <Radar className="w-5 h-5 text-red-600 dark:text-red-500" aria-hidden="true" />
-            <span>YouTube Radar</span>
-          </Link>
+            {sidebarOpen ? (
+              <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
+            ) : (
+              <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
+            )}
+          </button>
         </div>
 
-        <nav aria-label="Primary" className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+        <nav
+          aria-label="Primary"
+          className={`flex-1 py-4 space-y-1 overflow-y-auto ${
+            sidebarOpen ? 'px-3' : 'px-2 flex flex-col items-center'
+          }`}
+        >
           {NAV_ITEMS.map((item) => {
             const active =
               item.href === '/' ? pathname === '/' : pathname.startsWith(item.href);
@@ -85,41 +155,57 @@ export default function AppShell({
                 key={item.href}
                 href={item.href}
                 aria-current={active ? 'page' : undefined}
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
+                aria-label={!sidebarOpen ? item.label : undefined}
+                title={!sidebarOpen ? item.label : undefined}
+                className={`flex items-center rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
+                  sidebarOpen
+                    ? 'gap-3 px-3 py-2.5 w-full'
+                    : 'justify-center w-10 h-10'
+                } ${
                   active
                     ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>{item.label}</span>
+                {sidebarOpen && <span>{item.label}</span>}
               </Link>
             );
           })}
         </nav>
 
-        <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-1">
-          <ThemeToggle />
+        <div
+          className={`border-t border-slate-200 dark:border-slate-800 space-y-1 ${
+            sidebarOpen ? 'p-3' : 'p-2 flex flex-col items-center'
+          }`}
+        >
+          <ThemeToggle compact={!sidebarOpen} />
           <button
             type="button"
             onClick={handleSignOut}
             disabled={signingOut}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap min-h-[40px]"
+            aria-label={!sidebarOpen ? (signingOut ? 'Signing out...' : 'Sign out') : undefined}
+            title={!sidebarOpen ? (signingOut ? 'Signing out...' : 'Sign out') : undefined}
+            className={`flex items-center rounded-md text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap ${
+              sidebarOpen
+                ? 'w-full gap-3 px-3 py-2.5 min-h-[40px]'
+                : 'justify-center w-10 h-10'
+            }`}
           >
             <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>{signingOut ? 'Signing out...' : 'Sign out'}</span>
+            {sidebarOpen && <span>{signingOut ? 'Signing out...' : 'Sign out'}</span>}
           </button>
         </div>
       </aside>
 
-      {/* Mobile Compact Header (<= 56px, well under 15% mobile viewport cap) */}
+      {/* Mobile Compact Header */}
       <header className="lg:hidden sticky top-0 z-30 h-14 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 flex items-center justify-between gap-4">
         <Link
           href="/"
           className="inline-flex items-center gap-2 text-base font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0"
         >
           <Radar className="w-5 h-5 text-red-600 dark:text-red-500" aria-hidden="true" />
-          <span>YouTube Radar</span>
+          <span>Niche Radar</span>
         </Link>
 
         <div className="flex items-center gap-1">

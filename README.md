@@ -1,6 +1,6 @@
-# YouTube Radar
+# Niche Radar
 
-Private web control plane for **YouTube Radar**—built with Next.js App Router, TypeScript, Tailwind CSS, MongoDB Atlas, and Gemini.
+Private web control plane for **Niche Radar**—built with Next.js App Router, TypeScript, Tailwind CSS, MongoDB Atlas, and Gemini.
 
 While the scheduled Python engine handles automated discovery and Telegram delivers real-time alerts, this web app provides full visibility and control over discovered uploads, topic momentum, production ideas, niche definitions, keyword bandits, threshold simulation, and system health.
 

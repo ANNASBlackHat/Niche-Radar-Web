@@ -1,57 +1,29 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Lock, Radar } from 'lucide-react';
 import { apiFetch } from '@/lib/api-client';
+import { useAuthContext, type AuthStatus } from './AuthContext';
 import ThemeToggle from './ThemeToggle';
 
-export interface AuthStatus {
-  authenticated: boolean;
-  envConfigured: boolean;
-  needsSetup: boolean;
-  dbConfigured: boolean;
-  geminiConfigured: boolean;
-}
+export type { AuthStatus };
 
 interface AuthGateProps {
   children: (status: AuthStatus, refreshAuth: () => Promise<void>) => React.ReactNode;
 }
 
 export default function AuthGate({ children }: AuthGateProps) {
-  const [status, setStatus] = useState<AuthStatus | null>(null);
+  const { status, error: contextError, refreshAuth } = useAuthContext();
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const loadStatus = async () => {
-    try {
-      const data = await apiFetch<AuthStatus>('/api/auth/status');
-      setStatus(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to check authentication status.');
-    }
-  };
-
-  useEffect(() => {
-    let active = true;
-    apiFetch<AuthStatus>('/api/auth/status')
-      .then((data) => {
-        if (active) setStatus(data);
-      })
-      .catch((err) => {
-        if (active) {
-          setError(err instanceof Error ? err.message : 'Unable to check authentication status.');
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const error = formError ?? contextError;
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
+    setFormError(null);
     setSubmitting(true);
     try {
       await apiFetch('/api/auth/login', {
@@ -59,9 +31,9 @@ export default function AuthGate({ children }: AuthGateProps) {
         body: JSON.stringify({ password }),
       });
       setPassword('');
-      await loadStatus();
+      await refreshAuth();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sign-in failed.');
+      setFormError(err instanceof Error ? err.message : 'Sign-in failed.');
     } finally {
       setSubmitting(false);
     }
@@ -69,13 +41,13 @@ export default function AuthGate({ children }: AuthGateProps) {
 
   const handleSetup = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
+    setFormError(null);
     if (password.length < 8) {
-      setError('Passcode must be at least 8 characters.');
+      setFormError('Passcode must be at least 8 characters.');
       return;
     }
     if (password !== confirmPassword) {
-      setError('Passcodes do not match.');
+      setFormError('Passcodes do not match.');
       return;
     }
     setSubmitting(true);
@@ -86,9 +58,9 @@ export default function AuthGate({ children }: AuthGateProps) {
       });
       setPassword('');
       setConfirmPassword('');
-      await loadStatus();
+      await refreshAuth();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Setup failed.');
+      setFormError(err instanceof Error ? err.message : 'Setup failed.');
     } finally {
       setSubmitting(false);
     }
@@ -100,7 +72,7 @@ export default function AuthGate({ children }: AuthGateProps) {
         <div className="w-full max-w-sm border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-lg p-6">
           <div className="flex items-center gap-2.5 text-slate-900 dark:text-slate-100 font-semibold">
             <Radar className="w-5 h-5 text-red-600 dark:text-red-500" aria-hidden="true" />
-            <span>YouTube Radar</span>
+            <span>Niche Radar</span>
           </div>
           <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">
             Checking session...
@@ -120,7 +92,7 @@ export default function AuthGate({ children }: AuthGateProps) {
             <div className="flex items-center gap-2.5">
               <Radar className="w-5 h-5 text-red-600 dark:text-red-500" aria-hidden="true" />
               <h1 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-                YouTube Radar
+                Niche Radar
               </h1>
             </div>
             <ThemeToggle compact />
@@ -201,5 +173,5 @@ export default function AuthGate({ children }: AuthGateProps) {
     );
   }
 
-  return <>{children(status, loadStatus)}</>;
+  return <>{children(status, refreshAuth)}</>;
 }
