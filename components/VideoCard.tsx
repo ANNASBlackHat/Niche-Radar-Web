@@ -8,6 +8,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Clapperboard,
   ExternalLink,
   Star,
   ThumbsDown,
@@ -33,7 +34,7 @@ export default function VideoCard({ video, onUpdated }: VideoCardProps) {
 
   const watchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(video.video_id)}`;
 
-  const handleVote = async (target: 'like' | 'dislike') => {
+  const handleVote = async (target: 'like' | 'dislike' | 'made') => {
     setActionError(null);
     setSavingVote(true);
     const nextVote: OwnerVote = video.owner_vote === target ? null : target;
@@ -156,6 +157,20 @@ export default function VideoCard({ video, onUpdated }: VideoCardProps) {
                   ? 'Rejected'
                   : 'Tracking'}
             </span>
+            {video.score_details?.near_miss === true && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-medium text-sky-700 dark:text-sky-400">Near miss</span>
+              </>
+            )}
+            {video.reupload_suspect === true && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-medium text-rose-700 dark:text-rose-400">
+                  Re-upload suspect
+                </span>
+              </>
+            )}
           </div>
 
           <h2 className="mt-1.5 text-base font-semibold leading-snug text-slate-900 dark:text-slate-100">
@@ -196,6 +211,14 @@ export default function VideoCard({ video, onUpdated }: VideoCardProps) {
                 </span>
               </>
             )}
+            {typeof video.score_details?.views_to_subs_ratio === 'number' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono text-xs text-slate-700 dark:text-slate-300">
+                  {video.score_details.views_to_subs_ratio.toFixed(1)}x subs
+                </span>
+              </>
+            )}
           </div>
 
           {/* Action Row */}
@@ -213,6 +236,21 @@ export default function VideoCard({ video, onUpdated }: VideoCardProps) {
             >
               <ThumbsUp className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Useful</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={savingVote}
+              onClick={() => handleVote('made')}
+              aria-pressed={video.owner_vote === 'made'}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs font-medium transition-colors min-h-[40px] sm:min-h-[36px] whitespace-nowrap ${
+                video.owner_vote === 'made'
+                  ? 'border-sky-700 dark:border-sky-600 bg-sky-700 dark:bg-sky-600 text-white'
+                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Clapperboard className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>I made this</span>
             </button>
 
             <button

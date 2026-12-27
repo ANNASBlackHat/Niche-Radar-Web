@@ -18,6 +18,8 @@ export interface ScoreDetails {
   views_to_subs_ratio?: number | null;
   age_hours?: number | null;
   score?: number | null;
+  near_miss?: boolean | null;
+  reupload_suspect?: boolean | null;
 }
 
 export interface VideoDoc {
@@ -46,10 +48,12 @@ export interface VideoDoc {
   topic?: string | null;
   filter_checks?: FilterCheck[] | Record<string, boolean | string> | null;
   score_details?: ScoreDetails | null;
+  reupload_suspect?: boolean | null;
   owner_vote?: OwnerVote;
   channel_status?: ChannelStatus | null;
   channel_subscriber_count?: number | null;
   channel_handle?: string | null;
+  channel_created_at?: string | null;
 }
 
 export interface ChannelDoc {

@@ -1,11 +1,21 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link2, Loader2, Play, RefreshCw, Search } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Link2,
+  Loader2,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+} from 'lucide-react';
 import { motion } from 'motion/react';
 import { apiFetch } from '@/lib/api-client';
 import { formatDateTimeWib } from '@/lib/format';
-import type { JobDoc, VideoDoc } from '@/lib/types';
+import type { JobDoc, KeywordOrigin, VideoDoc } from '@/lib/types';
 import type { AuthStatus } from './AuthGate';
 import AppShell from './AppShell';
 import VideoCard from './VideoCard';
@@ -22,16 +32,38 @@ interface NicheOption {
   name: string;
 }
 
+interface KeywordOption {
+  term: string;
+  origin: KeywordOrigin | null;
+}
+
 interface VideosResponse {
   videos: VideoDoc[];
   niches: NicheOption[];
+  keywords?: KeywordOption[];
   total: number;
   hasMore: boolean;
+}
+
+type VoteFilter = 'all' | 'unreviewed' | 'like' | 'made' | 'dislike';
+type ChannelTierFilter = 'all' | 'small' | 'medium' | 'large' | 'new';
+type ChannelStatusFilter = 'all' | 'favorite' | 'watched' | 'candidate' | 'blocked';
+type OriginFilter = 'all' | 'seed' | 'algorithm' | 'llm';
+type MinRatioFilter = '' | '1' | '2' | '5' | '10';
+type DurationFilter = 'all' | '4-10' | '10-20' | '20+';
+type SourceFilter = 'all' | 'youtube_api' | 'rss';
+
+function formatOriginLabel(origin: KeywordOrigin | null): string {
+  if (origin === 'seed') return 'Seed';
+  if (origin === 'algorithm') return 'Algorithm';
+  if (origin === 'llm') return 'AI Explore';
+  return '';
 }
 
 export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps) {
   const [videos, setVideos] = useState<VideoDoc[]>([]);
   const [niches, setNiches] = useState<NicheOption[]>([]);
+  const [keywordOptions, setKeywordOptions] = useState<KeywordOption[]>([]);
   const [jobs, setJobs] = useState<JobDoc[]>([]);
   const [loading, setLoading] = useState(authStatus.dbConfigured);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -43,8 +75,20 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
   const [nicheFilter, setNicheFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'alerted' | 'tracking' | 'rejected'>('all');
   const [dateRange, setDateRange] = useState<'all' | '24h' | '7d' | '30d'>('all');
-  const [sortBy, setSortBy] = useState<'newest' | 'rising'>('newest');
+  const [sortBy, setSortBy] = useState<'newest' | 'rising' | 'ratio'>('newest');
   const [searchQuery, setSearchQuery] = useState('');
+
+  const [voteFilter, setVoteFilter] = useState<VoteFilter>('all');
+  const [hideReuploads, setHideReuploads] = useState(false);
+  const [channelTier, setChannelTier] = useState<ChannelTierFilter>('all');
+  const [channelStatus, setChannelStatus] = useState<ChannelStatusFilter>('all');
+  const [originFilter, setOriginFilter] = useState<OriginFilter>('all');
+  const [keywordFilter, setKeywordFilter] = useState('');
+  const [nearMissOnly, setNearMissOnly] = useState(false);
+  const [minRatio, setMinRatio] = useState<MinRatioFilter>('');
+  const [durationFilter, setDurationFilter] = useState<DurationFilter>('all');
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const [pasteUrl, setPasteUrl] = useState('');
   const [pasteNote, setPasteNote] = useState('');
@@ -58,6 +102,24 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
   const loadingMoreRef = useRef(false);
   const filterKeyRef = useRef('');
 
+  const filterKey = [
+    nicheFilter,
+    statusFilter,
+    dateRange,
+    sortBy,
+    searchQuery.trim(),
+    voteFilter,
+    hideReuploads,
+    channelTier,
+    channelStatus,
+    originFilter,
+    keywordFilter,
+    nearMissOnly,
+    minRatio,
+    durationFilter,
+    sourceFilter,
+  ].join('|');
+
   const buildParams = useCallback(
     (offset: number) => {
       const params = new URLSearchParams();
@@ -66,11 +128,37 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
       if (dateRange !== 'all') params.set('dateRange', dateRange);
       params.set('sort', sortBy);
       if (searchQuery.trim()) params.set('q', searchQuery.trim());
+      if (voteFilter !== 'all') params.set('vote', voteFilter);
+      if (hideReuploads) params.set('hideReuploads', 'true');
+      if (channelTier !== 'all') params.set('channelTier', channelTier);
+      if (channelStatus !== 'all') params.set('channelStatus', channelStatus);
+      if (originFilter !== 'all') params.set('origin', originFilter);
+      if (keywordFilter) params.set('keyword', keywordFilter);
+      if (nearMissOnly) params.set('nearMiss', 'true');
+      if (minRatio) params.set('minRatio', minRatio);
+      if (durationFilter !== 'all') params.set('duration', durationFilter);
+      if (sourceFilter !== 'all') params.set('source', sourceFilter);
       params.set('limit', String(PAGE_SIZE));
       params.set('offset', String(offset));
       return params;
     },
-    [nicheFilter, statusFilter, dateRange, sortBy, searchQuery]
+    [
+      channelStatus,
+      channelTier,
+      dateRange,
+      durationFilter,
+      hideReuploads,
+      keywordFilter,
+      minRatio,
+      nearMissOnly,
+      nicheFilter,
+      originFilter,
+      searchQuery,
+      sortBy,
+      sourceFilter,
+      statusFilter,
+      voteFilter,
+    ]
   );
 
   const fetchVideos = useCallback(async () => {
@@ -78,7 +166,7 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
       setLoading(false);
       return;
     }
-    const requestKey = `${nicheFilter}|${statusFilter}|${dateRange}|${sortBy}|${searchQuery.trim()}`;
+    const requestKey = filterKey;
     filterKeyRef.current = requestKey;
     loadingMoreRef.current = false;
     setLoading(true);
@@ -94,6 +182,7 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
       if (filterKeyRef.current !== requestKey) return;
       setVideos(vidData.videos);
       setNiches(vidData.niches);
+      if (Array.isArray(vidData.keywords)) setKeywordOptions(vidData.keywords);
       setTotal(vidData.total);
       setHasMore(vidData.hasMore);
       setJobs(jobData.jobs);
@@ -106,11 +195,11 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
         setLoading(false);
       }
     }
-  }, [authStatus.dbConfigured, buildParams, nicheFilter, statusFilter, dateRange, sortBy, searchQuery]);
+  }, [authStatus.dbConfigured, buildParams, filterKey]);
 
   const loadMore = useCallback(async () => {
     if (!authStatus.dbConfigured || !hasMore || loadingMoreRef.current || loading) return;
-    const requestKey = `${nicheFilter}|${statusFilter}|${dateRange}|${sortBy}|${searchQuery.trim()}`;
+    const requestKey = filterKey;
     loadingMoreRef.current = true;
     setLoadingMore(true);
     setLoadMoreError(null);
@@ -133,23 +222,12 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
       loadingMoreRef.current = false;
       setLoadingMore(false);
     }
-  }, [
-    authStatus.dbConfigured,
-    buildParams,
-    dateRange,
-    hasMore,
-    loading,
-    nicheFilter,
-    searchQuery,
-    sortBy,
-    statusFilter,
-    videos.length,
-  ]);
+  }, [authStatus.dbConfigured, buildParams, filterKey, hasMore, loading, videos.length]);
 
   useEffect(() => {
     if (!authStatus.dbConfigured) return;
     let active = true;
-    const requestKey = `${nicheFilter}|${statusFilter}|${dateRange}|${sortBy}|${searchQuery.trim()}`;
+    const requestKey = filterKey;
     filterKeyRef.current = requestKey;
     loadingMoreRef.current = false;
     const params = buildParams(0);
@@ -162,6 +240,7 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
         if (!active || filterKeyRef.current !== requestKey) return;
         setVideos(vidData.videos);
         setNiches(vidData.niches);
+        if (Array.isArray(vidData.keywords)) setKeywordOptions(vidData.keywords);
         setTotal(vidData.total);
         setHasMore(vidData.hasMore);
         setJobs(jobData.jobs);
@@ -183,7 +262,7 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
     return () => {
       active = false;
     };
-  }, [authStatus.dbConfigured, buildParams, dateRange, nicheFilter, searchQuery, sortBy, statusFilter]);
+  }, [authStatus.dbConfigured, buildParams, filterKey]);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
@@ -214,6 +293,51 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
     setLoadMoreError(null);
     apply();
   };
+
+  const resetAllFilters = () => {
+    startFilterReset(() => {
+      setNicheFilter('all');
+      setStatusFilter('all');
+      setDateRange('all');
+      setSearchQuery('');
+      setVoteFilter('all');
+      setHideReuploads(false);
+      setChannelTier('all');
+      setChannelStatus('all');
+      setOriginFilter('all');
+      setKeywordFilter('');
+      setNearMissOnly(false);
+      setMinRatio('');
+      setDurationFilter('all');
+      setSourceFilter('all');
+    });
+  };
+
+  const advancedCount = [
+    voteFilter === 'like' || voteFilter === 'made' || voteFilter === 'dislike',
+    channelTier !== 'all',
+    channelStatus !== 'all',
+    originFilter !== 'all',
+    keywordFilter !== '',
+    nearMissOnly,
+    minRatio !== '',
+    durationFilter !== 'all',
+    sourceFilter !== 'all',
+  ].filter(Boolean).length;
+
+  const hasAnyActiveFilter =
+    nicheFilter !== 'all' ||
+    statusFilter !== 'all' ||
+    dateRange !== 'all' ||
+    searchQuery.trim() !== '' ||
+    voteFilter !== 'all' ||
+    hideReuploads ||
+    advancedCount > 0;
+
+  const visibleKeywordOptions =
+    originFilter === 'all'
+      ? keywordOptions
+      : keywordOptions.filter((kw) => kw.origin === originFilter);
 
   const handleVideoUpdated = (videoId: string, patch: Partial<VideoDoc>) => {
     setVideos((prev) =>
@@ -456,7 +580,10 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
             value={nicheFilter}
             onChange={(e) => {
               const value = e.target.value;
-              startFilterReset(() => setNicheFilter(value));
+              startFilterReset(() => {
+                setNicheFilter(value);
+                setKeywordFilter('');
+              });
             }}
             aria-label="Filter by niche"
             className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none min-h-[40px]"
@@ -495,12 +622,12 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           {/* Status segmented filter */}
           <div
             role="group"
             aria-label="Filter by status"
-            className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 p-1"
+            className="inline-flex flex-wrap items-center gap-1 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 p-1"
           >
             {(
               [
@@ -526,34 +653,325 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
             ))}
           </div>
 
-          {/* Sort segmented filter */}
-          <div
-            role="group"
-            aria-label="Sort videos"
-            className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 p-1"
-          >
-            {(
-              [
-                ['newest', 'Newest'],
-                ['rising', 'Fastest rising'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => startFilterReset(() => setSortBy(key))}
-                aria-pressed={sortBy === key}
-                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                  sortBy === key
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Quick triage toggles */}
+            <button
+              type="button"
+              onClick={() =>
+                startFilterReset(() =>
+                  setVoteFilter((prev) => (prev === 'unreviewed' ? 'all' : 'unreviewed'))
+                )
+              }
+              aria-pressed={voteFilter === 'unreviewed'}
+              className={`inline-flex items-center rounded-md border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap min-h-[38px] ${
+                voteFilter === 'unreviewed'
+                  ? 'border-slate-900 dark:border-slate-100 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              Unreviewed only
+            </button>
+
+            <button
+              type="button"
+              onClick={() => startFilterReset(() => setHideReuploads((v) => !v))}
+              aria-pressed={hideReuploads}
+              className={`inline-flex items-center rounded-md border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap min-h-[38px] ${
+                hideReuploads
+                  ? 'border-slate-900 dark:border-slate-100 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              Hide re-uploads
+            </button>
+
+            {/* Sort segmented filter */}
+            <div
+              role="group"
+              aria-label="Sort videos"
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 p-1"
+            >
+              {(
+                [
+                  ['newest', 'Newest'],
+                  ['rising', 'Fastest rising'],
+                  ['ratio', 'Views / Subs'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => startFilterReset(() => setSortBy(key))}
+                  aria-pressed={sortBy === key}
+                  className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                    sortBy === key
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setAdvancedOpen((o) => !o)}
+              aria-expanded={advancedOpen}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap min-h-[38px] ${
+                advancedOpen || advancedCount > 0
+                  ? 'border-slate-900 dark:border-slate-300 bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100'
+                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="tabular-nums">
+                Advanced filters{advancedCount > 0 ? ` (${advancedCount})` : ''}
+              </span>
+              {advancedOpen ? (
+                <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+            </button>
           </div>
         </div>
+
+        {/* Collapsible Advanced Filters Drawer */}
+        {advancedOpen && (
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label
+                  htmlFor="filter-vote"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Review vote
+                </label>
+                <select
+                  id="filter-vote"
+                  value={voteFilter}
+                  onChange={(e) => {
+                    const value = e.target.value as VoteFilter;
+                    startFilterReset(() => setVoteFilter(value));
+                  }}
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none min-h-[38px]"
+                >
+                  <option value="all">All votes</option>
+                  <option value="unreviewed">Unreviewed</option>
+                  <option value="like">Useful</option>
+                  <option value="made">I made this</option>
+                  <option value="dislike">Passed</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="filter-channel-tier"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Channel size tier
+                </label>
+                <select
+                  id="filter-channel-tier"
+                  value={channelTier}
+                  onChange={(e) => {
+                    const value = e.target.value as ChannelTierFilter;
+                    startFilterReset(() => setChannelTier(value));
+                  }}
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none min-h-[38px]"
+                >
+                  <option value="all">All sizes</option>
+                  <option value="small">Small (&lt;10k)</option>
+                  <option value="medium">Medium (10k–100k)</option>
+                  <option value="large">Large (&gt;100k)</option>
+                  <option value="new">New channel (&lt;60d)</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="filter-channel-status"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Channel status
+                </label>
+                <select
+                  id="filter-channel-status"
+                  value={channelStatus}
+                  onChange={(e) => {
+                    const value = e.target.value as ChannelStatusFilter;
+                    startFilterReset(() => setChannelStatus(value));
+                  }}
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none min-h-[38px]"
+                >
+                  <option value="all">All channels</option>
+                  <option value="favorite">Favorite</option>
+                  <option value="watched">Watched</option>
+                  <option value="candidate">Candidate</option>
+                  <option value="blocked">Blocked</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="filter-origin"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Keyword origin
+                </label>
+                <select
+                  id="filter-origin"
+                  value={originFilter}
+                  onChange={(e) => {
+                    const value = e.target.value as OriginFilter;
+                    startFilterReset(() => {
+                      setOriginFilter(value);
+                      if (
+                        value !== 'all' &&
+                        keywordFilter &&
+                        !keywordOptions.some(
+                          (kw) => kw.term === keywordFilter && kw.origin === value
+                        )
+                      ) {
+                        setKeywordFilter('');
+                      }
+                    });
+                  }}
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none min-h-[38px]"
+                >
+                  <option value="all">All origins</option>
+                  <option value="seed">Seed</option>
+                  <option value="algorithm">Algorithm</option>
+                  <option value="llm">AI Explore</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="filter-keyword"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Finding keyword
+                </label>
+                <select
+                  id="filter-keyword"
+                  value={keywordFilter}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    startFilterReset(() => setKeywordFilter(value));
+                  }}
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none min-h-[38px]"
+                >
+                  <option value="">All keywords</option>
+                  {visibleKeywordOptions.map((kw) => {
+                    const originText = formatOriginLabel(kw.origin);
+                    return (
+                      <option key={kw.term} value={kw.term}>
+                        {originText ? `${kw.term} (${originText})` : kw.term}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="filter-min-ratio"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Min Views / Subs
+                </label>
+                <select
+                  id="filter-min-ratio"
+                  value={minRatio}
+                  onChange={(e) => {
+                    const value = e.target.value as MinRatioFilter;
+                    startFilterReset(() => setMinRatio(value));
+                  }}
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none min-h-[38px]"
+                >
+                  <option value="">Any ratio</option>
+                  <option value="1">≥ 1x subs</option>
+                  <option value="2">≥ 2x subs</option>
+                  <option value="5">≥ 5x subs</option>
+                  <option value="10">≥ 10x subs</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="filter-duration"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Duration
+                </label>
+                <select
+                  id="filter-duration"
+                  value={durationFilter}
+                  onChange={(e) => {
+                    const value = e.target.value as DurationFilter;
+                    startFilterReset(() => setDurationFilter(value));
+                  }}
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none min-h-[38px]"
+                >
+                  <option value="all">Any duration</option>
+                  <option value="4-10">4–10 min</option>
+                  <option value="10-20">10–20 min</option>
+                  <option value="20+">20+ min</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="filter-source"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Discovery source
+                </label>
+                <select
+                  id="filter-source"
+                  value={sourceFilter}
+                  onChange={(e) => {
+                    const value = e.target.value as SourceFilter;
+                    startFilterReset(() => setSourceFilter(value));
+                  }}
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none min-h-[38px]"
+                >
+                  <option value="all">All sources</option>
+                  <option value="youtube_api">youtube_api</option>
+                  <option value="rss">rss</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={nearMissOnly}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    startFilterReset(() => setNearMissOnly(checked));
+                  }}
+                  className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-slate-900 dark:text-slate-100 focus:ring-slate-900"
+                />
+                <span>Near-misses only (barely missed alert threshold)</span>
+              </label>
+
+              {hasAnyActiveFilter && (
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Reset all filters</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Video List */}
@@ -585,8 +1003,18 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
               No videos match these filters
             </h2>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-              Adjust the niche, status, or date filters above, or queue a YouTube link to inspect on the next engine run.
+              Adjust your active filters above, or queue a YouTube link to inspect on the next engine run.
             </p>
+            {hasAnyActiveFilter && (
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Reset all filters</span>
+              </button>
+            )}
           </div>
         ) : (
           <motion.div
