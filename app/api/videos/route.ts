@@ -70,6 +70,8 @@ export async function GET(req: NextRequest) {
   const nearMiss = searchParams.get('nearMiss') === 'true';
   const minRatioRaw = searchParams.get('minRatio')?.trim() || '';
   const minRatio = minRatioRaw ? Number(minRatioRaw) : NaN;
+  const minViewsRaw = searchParams.get('minViews')?.trim() || '';
+  const minViews = minViewsRaw ? Number(minViewsRaw) : NaN;
   const duration = searchParams.get('duration')?.trim() || '';
   const source = searchParams.get('source')?.trim() || '';
 
@@ -285,9 +287,12 @@ export async function GET(req: NextRequest) {
       andClauses.push({ 'score_details.near_miss': true });
     }
 
-    // 7. Outlier Velocity, Duration & Discovery Source
+    // 7. Outlier Velocity, Total Views, Duration & Discovery Source
     if (Number.isFinite(minRatio) && minRatio > 0) {
       andClauses.push({ 'score_details.views_to_subs_ratio': { $gte: minRatio } });
+    }
+    if (Number.isFinite(minViews) && minViews > 0) {
+      andClauses.push({ view_count: { $type: 'number', $gte: minViews } });
     }
     if (duration === '4-10') {
       andClauses.push({ duration_seconds: { $gte: 240, $lt: 600 } });
@@ -322,7 +327,9 @@ export async function GET(req: NextRequest) {
               first_seen_at: -1,
               _id: -1,
             }
-          : { published_at: -1, first_seen_at: -1, _id: -1 };
+          : sort === 'views'
+            ? { view_count: -1, published_at: -1, first_seen_at: -1, _id: -1 }
+            : { published_at: -1, first_seen_at: -1, _id: -1 };
 
     const [rawVideos, total] = await Promise.all([
       db.collection('videos').find(filter).sort(sortSpec).skip(offset).limit(limit).toArray(),

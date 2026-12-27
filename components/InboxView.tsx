@@ -75,7 +75,7 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
   const [nicheFilter, setNicheFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'alerted' | 'tracking' | 'rejected'>('all');
   const [dateRange, setDateRange] = useState<'all' | '24h' | '7d' | '30d'>('all');
-  const [sortBy, setSortBy] = useState<'newest' | 'rising' | 'ratio'>('newest');
+  const [sortBy, setSortBy] = useState<'newest' | 'rising' | 'ratio' | 'views'>('newest');
   const [searchQuery, setSearchQuery] = useState('');
 
   const [voteFilter, setVoteFilter] = useState<VoteFilter>('all');
@@ -86,6 +86,7 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
   const [keywordFilter, setKeywordFilter] = useState('');
   const [nearMissOnly, setNearMissOnly] = useState(false);
   const [minRatio, setMinRatio] = useState<MinRatioFilter>('');
+  const [minViews, setMinViews] = useState('');
   const [durationFilter, setDurationFilter] = useState<DurationFilter>('all');
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -116,6 +117,7 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
     keywordFilter,
     nearMissOnly,
     minRatio,
+    minViews,
     durationFilter,
     sourceFilter,
   ].join('|');
@@ -136,6 +138,7 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
       if (keywordFilter) params.set('keyword', keywordFilter);
       if (nearMissOnly) params.set('nearMiss', 'true');
       if (minRatio) params.set('minRatio', minRatio);
+      if (minViews) params.set('minViews', minViews);
       if (durationFilter !== 'all') params.set('duration', durationFilter);
       if (sourceFilter !== 'all') params.set('source', sourceFilter);
       params.set('limit', String(PAGE_SIZE));
@@ -150,6 +153,7 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
       hideReuploads,
       keywordFilter,
       minRatio,
+      minViews,
       nearMissOnly,
       nicheFilter,
       originFilter,
@@ -308,6 +312,7 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
       setKeywordFilter('');
       setNearMissOnly(false);
       setMinRatio('');
+      setMinViews('');
       setDurationFilter('all');
       setSourceFilter('all');
     });
@@ -321,6 +326,7 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
     keywordFilter !== '',
     nearMissOnly,
     minRatio !== '',
+    minViews !== '',
     durationFilter !== 'all',
     sourceFilter !== 'all',
   ].filter(Boolean).length;
@@ -696,6 +702,7 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
                   ['newest', 'Newest'],
                   ['rising', 'Fastest rising'],
                   ['ratio', 'Views / Subs'],
+                  ['views', 'Most views'],
                 ] as const
               ).map(([key, label]) => (
                 <button
@@ -740,7 +747,7 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
         {/* Collapsible Advanced Filters Drawer */}
         {advancedOpen && (
           <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               <div>
                 <label
                   htmlFor="filter-vote"
@@ -941,6 +948,31 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
                   <option value="all">All sources</option>
                   <option value="youtube_api">youtube_api</option>
                   <option value="rss">rss</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="filter-min-views"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Min total views
+                </label>
+                <select
+                  id="filter-min-views"
+                  value={minViews}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    startFilterReset(() => setMinViews(value));
+                  }}
+                  className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none min-h-[38px] tabular-nums"
+                >
+                  <option value="">Any views</option>
+                  <option value="1000">1k+ views</option>
+                  <option value="5000">5k+ views</option>
+                  <option value="10000">10k+ views</option>
+                  <option value="50000">50k+ views</option>
+                  <option value="100000">100k+ views</option>
                 </select>
               </div>
             </div>
