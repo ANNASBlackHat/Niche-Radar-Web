@@ -25,8 +25,10 @@ export async function GET(req: NextRequest) {
   const dateRange = searchParams.get('dateRange')?.trim() || '';
   const sort = searchParams.get('sort')?.trim() || 'newest';
   const queryText = searchParams.get('q')?.trim() || '';
-  const limitParam = Number(searchParams.get('limit') || '60');
-  const limit = Number.isFinite(limitParam) ? Math.min(Math.max(1, limitParam), 200) : 60;
+  const limitParam = Number(searchParams.get('limit') || '30');
+  const limit = Number.isFinite(limitParam) ? Math.min(Math.max(1, limitParam), 100) : 30;
+  const offsetParam = Number(searchParams.get('offset') || '0');
+  const offset = Number.isFinite(offsetParam) ? Math.max(0, Math.floor(offsetParam)) : 0;
 
   const filter: Record<string, unknown> = {};
   if (niche && niche !== 'all') {
@@ -60,11 +62,12 @@ export async function GET(req: NextRequest) {
     const db = await getDb();
     const sortSpec: Record<string, 1 | -1> =
       sort === 'rising'
-        ? { 'score_details.views_per_hour': -1, published_at: -1, first_seen_at: -1 }
-        : { published_at: -1, first_seen_at: -1 };
+        ? { 'score_details.views_per_hour': -1, published_at: -1, first_seen_at: -1, _id: -1 }
+        : { published_at: -1, first_seen_at: -1, _id: -1 };
 
-    const [rawVideos, nicheList, feedbackDocs] = await Promise.all([
-      db.collection('videos').find(filter).sort(sortSpec).limit(limit).toArray(),
+    const [rawVideos, total, nicheList, feedbackDocs] = await Promise.all([
+      db.collection('videos').find(filter).sort(sortSpec).skip(offset).limit(limit).toArray(),
+      db.collection('videos').countDocuments(filter),
       db.collection('niches').find({}, { projection: { key: 1, name: 1 } }).toArray(),
       db
         .collection('feedback')
@@ -167,7 +170,8 @@ export async function GET(req: NextRequest) {
     });
 
     const niches = Array.from(nicheOptionsMap.entries()).map(([key, name]) => ({ key, name }));
-    return NextResponse.json({ dbConfigured: true, videos, niches });
+    const hasMore = offset + rawVideos.length < total;
+    return NextResponse.json({ dbConfigured: true, videos, niches, total, hasMore });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to fetch videos' },

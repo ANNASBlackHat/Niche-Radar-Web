@@ -1,7 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { Link2, Play, RefreshCw, Search } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link2, Loader2, Play, RefreshCw, Search } from 'lucide-react';
 import { motion } from 'motion/react';
 import { apiFetch } from '@/lib/api-client';
 import { formatDateTimeWib } from '@/lib/format';
@@ -9,6 +9,8 @@ import type { JobDoc, VideoDoc } from '@/lib/types';
 import type { AuthStatus } from './AuthGate';
 import AppShell from './AppShell';
 import VideoCard from './VideoCard';
+
+const PAGE_SIZE = 30;
 
 interface InboxViewProps {
   authStatus: AuthStatus;
@@ -20,12 +22,23 @@ interface NicheOption {
   name: string;
 }
 
+interface VideosResponse {
+  videos: VideoDoc[];
+  niches: NicheOption[];
+  total: number;
+  hasMore: boolean;
+}
+
 export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps) {
   const [videos, setVideos] = useState<VideoDoc[]>([]);
   const [niches, setNiches] = useState<NicheOption[]>([]);
   const [jobs, setJobs] = useState<JobDoc[]>([]);
   const [loading, setLoading] = useState(authStatus.dbConfigured);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [total, setTotal] = useState<number | null>(null);
+  const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
 
   const [nicheFilter, setNicheFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'alerted' | 'tracking' | 'rejected'>('all');
@@ -41,69 +54,166 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
   const [jobError, setJobError] = useState<string | null>(null);
   const [showJobs, setShowJobs] = useState(false);
 
-  const fetchVideos = useCallback(async () => {
-    if (!authStatus.dbConfigured) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const loadingMoreRef = useRef(false);
+  const filterKeyRef = useRef('');
+
+  const buildParams = useCallback(
+    (offset: number) => {
       const params = new URLSearchParams();
       if (nicheFilter !== 'all') params.set('niche', nicheFilter);
       if (statusFilter !== 'all') params.set('status', statusFilter);
       if (dateRange !== 'all') params.set('dateRange', dateRange);
       params.set('sort', sortBy);
       if (searchQuery.trim()) params.set('q', searchQuery.trim());
+      params.set('limit', String(PAGE_SIZE));
+      params.set('offset', String(offset));
+      return params;
+    },
+    [nicheFilter, statusFilter, dateRange, sortBy, searchQuery]
+  );
 
+  const fetchVideos = useCallback(async () => {
+    if (!authStatus.dbConfigured) {
+      setLoading(false);
+      return;
+    }
+    const requestKey = `${nicheFilter}|${statusFilter}|${dateRange}|${sortBy}|${searchQuery.trim()}`;
+    filterKeyRef.current = requestKey;
+    loadingMoreRef.current = false;
+    setLoading(true);
+    setLoadingMore(false);
+    setError(null);
+    setLoadMoreError(null);
+    try {
+      const params = buildParams(0);
       const [vidData, jobData] = await Promise.all([
-        apiFetch<{ videos: VideoDoc[]; niches: NicheOption[] }>(`/api/videos?${params.toString()}`),
+        apiFetch<VideosResponse>(`/api/videos?${params.toString()}`),
         apiFetch<{ jobs: JobDoc[] }>('/api/jobs'),
       ]);
+      if (filterKeyRef.current !== requestKey) return;
       setVideos(vidData.videos);
       setNiches(vidData.niches);
+      setTotal(vidData.total);
+      setHasMore(vidData.hasMore);
       setJobs(jobData.jobs);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load inbox.');
+      if (filterKeyRef.current === requestKey) {
+        setError(err instanceof Error ? err.message : 'Failed to load inbox.');
+      }
     } finally {
-      setLoading(false);
+      if (filterKeyRef.current === requestKey) {
+        setLoading(false);
+      }
     }
-  }, [authStatus.dbConfigured, nicheFilter, statusFilter, dateRange, sortBy, searchQuery]);
+  }, [authStatus.dbConfigured, buildParams, nicheFilter, statusFilter, dateRange, sortBy, searchQuery]);
+
+  const loadMore = useCallback(async () => {
+    if (!authStatus.dbConfigured || !hasMore || loadingMoreRef.current || loading) return;
+    const requestKey = `${nicheFilter}|${statusFilter}|${dateRange}|${sortBy}|${searchQuery.trim()}`;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    try {
+      const params = buildParams(videos.length);
+      const vidData = await apiFetch<VideosResponse>(`/api/videos?${params.toString()}`);
+      if (filterKeyRef.current !== requestKey) return;
+      setVideos((prev) => {
+        const seen = new Set(prev.map((v) => v.video_id));
+        const next = vidData.videos.filter((v) => !seen.has(v.video_id));
+        return [...prev, ...next];
+      });
+      setTotal(vidData.total);
+      setHasMore(vidData.hasMore);
+    } catch (err) {
+      if (filterKeyRef.current === requestKey) {
+        setLoadMoreError(err instanceof Error ? err.message : 'Failed to load more videos.');
+      }
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+    }
+  }, [
+    authStatus.dbConfigured,
+    buildParams,
+    dateRange,
+    hasMore,
+    loading,
+    nicheFilter,
+    searchQuery,
+    sortBy,
+    statusFilter,
+    videos.length,
+  ]);
 
   useEffect(() => {
     if (!authStatus.dbConfigured) return;
     let active = true;
-    const params = new URLSearchParams();
-    if (nicheFilter !== 'all') params.set('niche', nicheFilter);
-    if (statusFilter !== 'all') params.set('status', statusFilter);
-    if (dateRange !== 'all') params.set('dateRange', dateRange);
-    params.set('sort', sortBy);
-    if (searchQuery.trim()) params.set('q', searchQuery.trim());
+    const requestKey = `${nicheFilter}|${statusFilter}|${dateRange}|${sortBy}|${searchQuery.trim()}`;
+    filterKeyRef.current = requestKey;
+    loadingMoreRef.current = false;
+    const params = buildParams(0);
 
     Promise.all([
-      apiFetch<{ videos: VideoDoc[]; niches: NicheOption[] }>(`/api/videos?${params.toString()}`),
+      apiFetch<VideosResponse>(`/api/videos?${params.toString()}`),
       apiFetch<{ jobs: JobDoc[] }>('/api/jobs'),
     ])
       .then(([vidData, jobData]) => {
-        if (!active) return;
+        if (!active || filterKeyRef.current !== requestKey) return;
         setVideos(vidData.videos);
         setNiches(vidData.niches);
+        setTotal(vidData.total);
+        setHasMore(vidData.hasMore);
         setJobs(jobData.jobs);
         setError(null);
+        setLoadMoreError(null);
       })
       .catch((err) => {
-        if (active) {
+        if (active && filterKeyRef.current === requestKey) {
           setError(err instanceof Error ? err.message : 'Failed to load inbox.');
         }
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active && filterKeyRef.current === requestKey) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       });
 
     return () => {
       active = false;
     };
-  }, [authStatus.dbConfigured, nicheFilter, statusFilter, dateRange, sortBy, searchQuery]);
+  }, [authStatus.dbConfigured, buildParams, dateRange, nicheFilter, searchQuery, sortBy, statusFilter]);
+
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (!sentinel || !hasMore || loading || loadingMore || Boolean(loadMoreError)) {
+      return;
+    }
+    if (typeof IntersectionObserver === 'undefined') {
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void loadMore();
+        }
+      },
+      { root: null, rootMargin: '320px 0px', threshold: 0 }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, loading, loadingMore, loadMoreError, loadMore]);
+
+  const startFilterReset = (apply: () => void) => {
+    loadingMoreRef.current = false;
+    setLoading(true);
+    setHasMore(false);
+    setLoadMoreError(null);
+    apply();
+  };
 
   const handleVideoUpdated = (videoId: string, patch: Partial<VideoDoc>) => {
     setVideos((prev) =>
@@ -332,7 +442,10 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
             <input
               type="search"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                const value = e.target.value;
+                startFilterReset(() => setSearchQuery(value));
+              }}
               placeholder="Search title, channel, keyword, or topic..."
               aria-label="Search videos"
               className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-9 pr-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none min-h-[40px]"
@@ -341,7 +454,10 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
 
           <select
             value={nicheFilter}
-            onChange={(e) => setNicheFilter(e.target.value)}
+            onChange={(e) => {
+              const value = e.target.value;
+              startFilterReset(() => setNicheFilter(value));
+            }}
             aria-label="Filter by niche"
             className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none min-h-[40px]"
           >
@@ -355,9 +471,10 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
 
           <select
             value={dateRange}
-            onChange={(e) =>
-              setDateRange(e.target.value as 'all' | '24h' | '7d' | '30d')
-            }
+            onChange={(e) => {
+              const value = e.target.value as 'all' | '24h' | '7d' | '30d';
+              startFilterReset(() => setDateRange(value));
+            }}
             aria-label="Filter by date"
             className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none min-h-[40px]"
           >
@@ -396,7 +513,7 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
               <button
                 key={key}
                 type="button"
-                onClick={() => setStatusFilter(key)}
+                onClick={() => startFilterReset(() => setStatusFilter(key))}
                 aria-pressed={statusFilter === key}
                 className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                   statusFilter === key
@@ -424,7 +541,7 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
               <button
                 key={key}
                 type="button"
-                onClick={() => setSortBy(key)}
+                onClick={() => startFilterReset(() => setSortBy(key))}
                 aria-pressed={sortBy === key}
                 className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                   sortBy === key
@@ -485,6 +602,41 @@ export default function InboxView({ authStatus, onRefreshAuth }: InboxViewProps)
                 onUpdated={handleVideoUpdated}
               />
             ))}
+
+            {/* Auto-load scroll sentinel & Load more fallback */}
+            <div className="pt-3 pb-2 flex flex-col items-center gap-2.5">
+              {hasMore && <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />}
+
+              {total !== null && (
+                <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  Showing {videos.length.toLocaleString()} of {total.toLocaleString()} videos
+                </p>
+              )}
+
+              {loadMoreError && (
+                <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
+                  {loadMoreError}
+                </p>
+              )}
+
+              {hasMore && (
+                <button
+                  type="button"
+                  onClick={() => void loadMore()}
+                  disabled={loadingMore}
+                  className="inline-flex items-center gap-2 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors min-h-[38px]"
+                >
+                  {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+                  <span>
+                    {loadingMore
+                      ? 'Loading more...'
+                      : loadMoreError
+                        ? 'Retry loading more'
+                        : 'Load more'}
+                  </span>
+                </button>
+              )}
+            </div>
           </motion.div>
         )}
       </section>
